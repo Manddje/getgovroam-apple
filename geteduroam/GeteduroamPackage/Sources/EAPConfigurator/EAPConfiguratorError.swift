@@ -55,6 +55,9 @@ public enum EAPConfiguratorError: Error {
     
     /// No valid client certificate in configuration
     case noValidClientCertificate
+    
+    /// The configuration can only be applied with a configuration profile (macOS)
+    case requiresProfile
 }
 
 extension EAPConfiguratorError: LocalizedError {
@@ -113,6 +116,9 @@ extension EAPConfiguratorError: LocalizedError {
             
         case .noValidClientCertificate:
             return NSLocalizedString("No valid client certificate in configuration", bundle: .module, comment: "noValidClientCertificate")
+            
+        case .requiresProfile:
+            return NSLocalizedString("This network can only be set up with a configuration profile, which is not possible on this Mac. Contact your IT administrator.", bundle: .module, comment: "requiresProfile")
         }
     }
 }

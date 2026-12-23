@@ -1,0 +1,184 @@
+# Builds the installation package of the Mac app for managed Macs, see Documentation/ManagedMac.md.
+#
+# - When a release is published: builds, signs and notarizes the package and attaches it to the release.
+# - When started manually: the same, but the package is only available as an artifact of the run.
+# - On a push: only builds the app, without signing, to check that it compiles.
+name: Managed Mac package
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  push:
+    branches: ['**']
+    paths:
+      - 'geteduroam/**'
+      - 'getgovroam/**'
+      - 'geteduroam.xcodeproj/**'
+      - 'Scripts/build-managed-mac.sh'
+      - '.github/workflows/managed-mac-package.yml'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: managed-mac-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Build
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      SCHEME: getgovroam
+      BUILD_DIR: build/managed-mac
+      KEYCHAIN_NAME: managed-mac-signing.keychain-db
+      # Signing needs the secrets, which is only worth it for something that will be installed
+      SIGN: ${{ github.event_name != 'push' }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Check secrets
+        if: env.SIGN == 'true'
+        env:
+          DEVELOPER_ID_APPLICATION_P12: ${{ secrets.DEVELOPER_ID_APPLICATION_P12 }}
+          DEVELOPER_ID_INSTALLER_P12: ${{ secrets.DEVELOPER_ID_INSTALLER_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          missing=0
+          for name in DEVELOPER_ID_APPLICATION_P12 DEVELOPER_ID_INSTALLER_P12 DEVELOPER_ID_P12_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name is not set, see Documentation/ManagedMac.md"
+              missing=1
+            fi
+          done
+          exit "$missing"
+
+      - name: Prepare Xcode
+        id: xcode
+        run: |
+          ci_scripts/ci_post_clone.sh
+          xcodebuild -version
+          echo "version=$(xcodebuild -version | tr -s ' \n' '-')" >> "$GITHUB_OUTPUT"
+          # Without this nothing restored from the cache is considered up to date
+          defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
+
+      # The dependencies take most of the build time and rarely change. Only used to check that the app compiles:
+      # what gets signed and installed is always built from scratch.
+      - name: Restore build cache
+        id: cache
+        if: env.SIGN != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.BUILD_DIR }}/DerivedData
+          key: managed-mac-${{ steps.xcode.outputs.version }}-${{ hashFiles('geteduroam.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'geteduroam/GeteduroamPackage/Package.swift') }}
+
+      - name: Build app without signing
+        if: env.SIGN != 'true'
+        run: Scripts/build-managed-mac.sh
+
+      # Also when the build failed: the dependencies were most likely built by then
+      - name: Save build cache
+        if: always() && env.SIGN != 'true' && steps.cache.outputs.cache-primary-key != '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.BUILD_DIR }}/DerivedData
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Import signing certificates
+        if: env.SIGN == 'true'
+        env:
+          DEVELOPER_ID_APPLICATION_P12: ${{ secrets.DEVELOPER_ID_APPLICATION_P12 }}
+          DEVELOPER_ID_INSTALLER_P12: ${{ secrets.DEVELOPER_ID_INSTALLER_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/$KEYCHAIN_NAME"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+
+          printf '%s' "$DEVELOPER_ID_APPLICATION_P12" | base64 --decode > "$RUNNER_TEMP/application.p12"
+          printf '%s' "$DEVELOPER_ID_INSTALLER_P12" | base64 --decode > "$RUNNER_TEMP/installer.p12"
+          security import "$RUNNER_TEMP/application.p12" -k "$KEYCHAIN" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/codesign
+          security import "$RUNNER_TEMP/installer.p12" -k "$KEYCHAIN" -P "$DEVELOPER_ID_P12_PASSWORD" -T /usr/bin/productbuild -T /usr/bin/pkgbuild
+          rm "$RUNNER_TEMP/application.p12" "$RUNNER_TEMP/installer.p12"
+
+          # Allow the signing tools to use the private keys without a prompt
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          security default-keychain -s "$KEYCHAIN"
+
+          # The full names of the identities, e.g. "Developer ID Application: Example (TEAMID)"
+          APP_SIGN_IDENTITY="$(security find-identity -v "$KEYCHAIN" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
+          INSTALLER_SIGN_IDENTITY="$(security find-identity -v "$KEYCHAIN" | sed -n 's/.*"\(Developer ID Installer: [^"]*\)".*/\1/p' | head -n 1)"
+          if [ -z "$APP_SIGN_IDENTITY" ]; then
+            echo "::error::The secret DEVELOPER_ID_APPLICATION_P12 is not a Developer ID Application certificate with its private key"
+            exit 1
+          fi
+          # Let productbuild look for it by the start of its name if it isn't listed here
+          INSTALLER_SIGN_IDENTITY="${INSTALLER_SIGN_IDENTITY:-Developer ID Installer}"
+          echo "APP_SIGN_IDENTITY=$APP_SIGN_IDENTITY" >> "$GITHUB_ENV"
+          echo "INSTALLER_SIGN_IDENTITY=$INSTALLER_SIGN_IDENTITY" >> "$GITHUB_ENV"
+
+      - name: Store notarization credentials
+        if: env.SIGN == 'true'
+        env:
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          printf '%s' "$NOTARY_KEY" | base64 --decode > "$RUNNER_TEMP/notary.p8"
+          xcrun notarytool store-credentials notary \
+            --key "$RUNNER_TEMP/notary.p8" \
+            --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" \
+            --keychain "$RUNNER_TEMP/$KEYCHAIN_NAME"
+          rm "$RUNNER_TEMP/notary.p8"
+
+      - name: Build package
+        if: env.SIGN == 'true'
+        env:
+          NOTARY_PROFILE: notary
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # Use the version of the release when the tag looks like one, e.g. v2.5.1 or 2.5.1
+          if [[ "${TAG#v}" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            export VERSION="${TAG#v}"
+          fi
+          export BUILD_NUMBER="$GITHUB_RUN_NUMBER"
+          export NOTARY_KEYCHAIN="$RUNNER_TEMP/$KEYCHAIN_NAME"
+          Scripts/build-managed-mac.sh
+
+          PACKAGE_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BUILD_DIR/root/Applications/$SCHEME.app/Contents/Info.plist")"
+          PACKAGE="$BUILD_DIR/$SCHEME-$PACKAGE_VERSION.pkg"
+          mv "$BUILD_DIR/$SCHEME.pkg" "$PACKAGE"
+          # Fails if the package wouldn't be accepted by Gatekeeper
+          spctl --assess --type install --verbose "$PACKAGE"
+          echo "PACKAGE=$PACKAGE" >> "$GITHUB_ENV"
+
+      - name: Upload package as artifact
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: managed-mac-package
+          path: ${{ env.PACKAGE }}
+          if-no-files-found: error
+
+      - name: Attach package to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" "$PACKAGE" --clobber
+
+      - name: Remove keychain
+        if: always() && env.SIGN == 'true'
+        run: security delete-keychain "$RUNNER_TEMP/$KEYCHAIN_NAME" || true

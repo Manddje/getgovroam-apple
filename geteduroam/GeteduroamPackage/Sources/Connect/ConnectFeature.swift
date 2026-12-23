@@ -7,6 +7,7 @@ import Foundation
 import HotspotNetworkClient
 import Models
 import NotificationClient
+import OSLog
 import PrivacyPolicy
 import SwiftUI
 #if canImport(UIKit)
@@ -256,6 +257,7 @@ public struct Connect: Sendable {
     
     public struct ReusableInfo: Equatable, Sendable {
         var accessToken: String?
+        var refreshToken: String?
         var letsWiFiVersion: LetsWiFiVersion?
         var eapConfigData: Data?
     }
@@ -400,6 +402,7 @@ public struct Connect: Sendable {
     
     @Dependency(\.authClient) var authClient
     @Dependency(\.configClient) var configClient
+    @Dependency(\.configurationMethod) var configurationMethod
     @Dependency(\.date) var date
     @Dependency(\.dismiss) var dismiss
     @Dependency(\.eapClient) var eapClient
@@ -438,9 +441,23 @@ public struct Connect: Sendable {
         #if os(macOS)
         guard state.agreedToInstallProfile else {
             let localizedModel = state.localizedModel
+            let title: TextState
+            let message: TextState
+            switch configurationMethod {
+            case .profile:
+                title = TextState("Download and Install Profile?", bundle: .module)
+                message = TextState("""
+                    The profile contains the network settings needed to configure your \(localizedModel) for network access. We do not collect any personal information. 
+                    
+                    System Settings will be opened to install the profile.
+                    """, bundle: .module)
+            case .direct:
+                title = TextState("Download and Install Certificate?", bundle: .module)
+                message = TextState("A personal certificate for network access will be stored in your keychain on this \(localizedModel). We do not collect any personal information.", bundle: .module)
+            }
             let profileAlert = AlertState<ProfileAlertAction>(
                 title: {
-                    TextState("Download and Install Profile?", bundle: .module)
+                    title
                 }, actions: {
                     ButtonState(action: .send(.agreeButtonTapped)) {
                         TextState("Install", bundle: .module)
@@ -452,11 +469,7 @@ public struct Connect: Sendable {
                         TextState("Privacy Policy", bundle: .module)
                     }
                 }, message: {
-                    TextState("""
-                    The profile contains the network settings needed to configure your \(localizedModel) for network access. We do not collect any personal information. 
-                    
-                    System Settings will be opened to install the profile.
-                    """, bundle: .module)
+                    message
                 })
             state.destination = .profileAlert(profileAlert)
             return .none
@@ -823,7 +836,6 @@ public struct Connect: Sendable {
                 return checkNetwork(expectedSSIDs: state.expectedSSIDs, afterDelay: Self.checkNetworkRefreshInterval)
                 
             case .reconnectTapped:
-#if os(iOS)
                 guard case let .success(connectionState, _, _) = state.loadingState else {
                     assertionFailure("Reconnect only valid when in success state")
                     return .none
@@ -880,10 +892,6 @@ public struct Connect: Sendable {
                     state.destination = .alert(alert)
                 }
                 return .none
-#else
-                assertionFailure()
-                return .none
-#endif
                 
             case .onUsernameSubmit:
                 state.appendRequiredUserNameSuffix()
@@ -958,7 +966,7 @@ public struct Connect: Sendable {
                 let configuration = OIDServiceConfiguration(authorizationEndpoint: authorizationEndpoint, tokenEndpoint: tokenEndpoint)
                 
                 // Build authentication request
-                guard let clientId = Bundle.main.bundleIdentifier, let redirectURLString = Bundle.main.infoDictionary?["OAuthRedirectURL"] as? String, let redirectURL = URL(string: redirectURLString) else {
+                guard let clientId = Bundle.main.oauthClientId, let redirectURLString = Bundle.main.infoDictionary?["OAuthRedirectURL"] as? String, let redirectURL = URL(string: redirectURLString) else {
                     throw OrganizationSetupError.missingOAuthInfo
                 }
                 let scope = "eap-metadata"
@@ -969,9 +977,10 @@ public struct Connect: Sendable {
                 
                 let request = OIDAuthorizationRequest(configuration: configuration, clientId: clientId, clientSecret: nil, scope: scope, redirectURL: redirectURL, responseType: OIDResponseTypeCode, state: state, nonce: nonce, codeVerifier: codeVerifier, codeChallenge: codeChallange, codeChallengeMethod: OIDOAuthorizationRequestCodeChallengeMethodS256, additionalParameters: nil)
                 
-                (accessToken, _) = try await authClient
-                    .startAuth(request: request)
-                    .tokens()
+                let authState = try await authClient.startAuth(request: request)
+                // Kept to be able to renew the network access later on without the user having to log in again
+                reusableInfo.refreshToken = authState.refreshToken
+                (accessToken, _) = try await authState.tokens()
                 reusableInfo.accessToken = accessToken
                 
                 eapConfigURL = letsWiFi.content.eapConfigEndpoint
@@ -981,7 +990,59 @@ public struct Connect: Sendable {
             throw OrganizationSetupError.redirectToWebsite(URL(string: profile.webviewEndpoint ?? ""))
         }
         
-#if os(iOS)
+#if os(macOS)
+        if configurationMethod == .profile {
+            // Hand a configuration profile to System Settings for the user to install
+            guard let mobileConfigURL else {
+                throw OrganizationSetupError.missingMobileConfigEndpoint
+            }
+
+            let firstValidProviderInfo: ProviderInfo? = nil
+        
+            do {
+                let temporaryDataURL = NSTemporaryDirectory() + "geteduroam.mobileconfig"
+           
+                defer {
+                    Task {
+                        // Give prefPane a chance to copy file
+                        try? await Task.sleep(nanoseconds: 1 * 1_000_000_000)
+                    
+                        print("Removing \(temporaryDataURL)")
+                        try? FileManager.default.removeItem(atPath: temporaryDataURL)
+                    }
+                }
+
+                var mobileConfigURLRequest = URLRequest(url: mobileConfigURL)
+                if let accessToken {
+                    mobileConfigURLRequest.httpMethod = "POST"
+                    mobileConfigURLRequest.allHTTPHeaderFields = ["Authorization": "Bearer \(accessToken)"]
+                } else {
+                    mobileConfigURLRequest.httpMethod = "GET"
+                }
+            
+                let (data, response) = try await urlSession.data(for: mobileConfigURLRequest)
+                guard let statusCode = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(statusCode) else {
+                    throw OrganizationSetupError.mobileConfigFailed(firstValidProviderInfo)
+                }
+                try data.write(to: URL(fileURLWithPath: temporaryDataURL))
+            
+                try Process.run(URL(fileURLWithPath: "/usr/bin/open"), arguments: ["/System/Library/PreferencePanes/Profiles.prefPane", temporaryDataURL])
+
+                // TODO: Get this working on macOS: validUntil unknown, reconnect doesn't trigger navigation in UI
+//                // Schedule reminder for user to renew network access
+//                let validUntil = Date(timeIntervalSinceNow: 30) // Debug date
+//                let organizationId = organization.id
+//                let profileId = profile.id
+//                try await notificationClient.scheduleRenewReminder(validUntil, organizationId, profileId)
+
+                return (firstValidProviderInfo, [], nil, reusableInfo)
+            } catch {
+                throw OrganizationSetupError.unknownError(error, firstValidProviderInfo)
+            }
+        }
+#endif
+        
+        // Apply the EAP configuration ourselves
         guard let eapConfigURL else {
             throw OrganizationSetupError.missingEAPConfigEndpoint
         }
@@ -1051,8 +1112,32 @@ public struct Connect: Sendable {
                 if let validUntil {
                     let organizationId = organization.id
                     let profileId = profile.id
+#if os(macOS)
+                    // The network is configured at this point. Notifications can be disallowed on a managed Mac, that shouldn't be presented as a failure to connect.
+                    do {
+                        try await notificationClient.scheduleRenewReminder(validUntil: validUntil, organizationId: organizationId, organizationURLString: organizationURLString, profileId: profileId)
+                    } catch {
+                        Logger.notifications.error("Unable to schedule renew reminder: \(error.localizedDescription)")
+                    }
+#else
                     try await notificationClient.scheduleRenewReminder(validUntil: validUntil, organizationId: organizationId, organizationURLString: organizationURLString, profileId: profileId)
+#endif
                 }
+#if os(macOS)
+                // Remember how to renew, or forget how the previous configuration was renewed
+                let tokenInfo = previousReusableInfo ?? reusableInfo
+                AutomaticRenewal.store(
+                    refreshToken: tokenInfo.refreshToken,
+                    tokenEndpoint: tokenInfo.letsWiFiVersion?.tokenEndpoint,
+                    eapConfigEndpoint: tokenInfo.letsWiFiVersion?.eapConfigEndpoint,
+                    clientId: Bundle.main.oauthClientId,
+                    organizationId: organization.id,
+                    organizationURLString: organizationURLString,
+                    profileId: profile.id,
+                    validUntil: validUntil,
+                    now: date()
+                )
+#endif
             } else {
                 validUntil = nil
             }
@@ -1070,57 +1155,15 @@ public struct Connect: Sendable {
                 throw OrganizationSetupError.unknownError(error, firstValidProvider.providerInfo)
             }
         }
-        
-#elseif os(macOS)
-        guard let mobileConfigURL else {
-            throw OrganizationSetupError.missingMobileConfigEndpoint
-        }
-
-        let firstValidProviderInfo: ProviderInfo? = nil
-        
-        do {
-            let temporaryDataURL = NSTemporaryDirectory() + "geteduroam.mobileconfig"
-           
-            defer {
-                Task {
-                    // Give prefPane a chance to copy file
-                    try? await Task.sleep(nanoseconds: 1 * 1_000_000_000)
-                    
-                    print("Removing \(temporaryDataURL)")
-                    try? FileManager.default.removeItem(atPath: temporaryDataURL)
-                }
-            }
-
-            var mobileConfigURLRequest = URLRequest(url: mobileConfigURL)
-            if let accessToken {
-                mobileConfigURLRequest.httpMethod = "POST"
-                mobileConfigURLRequest.allHTTPHeaderFields = ["Authorization": "Bearer \(accessToken)"]
-            } else {
-                mobileConfigURLRequest.httpMethod = "GET"
-            }
-            
-            let (data, response) = try await urlSession.data(for: mobileConfigURLRequest)
-            guard let statusCode = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(statusCode) else {
-                throw OrganizationSetupError.mobileConfigFailed(firstValidProviderInfo)
-            }
-            try data.write(to: URL(fileURLWithPath: temporaryDataURL))
-            
-            try Process.run(URL(fileURLWithPath: "/usr/bin/open"), arguments: ["/System/Library/PreferencePanes/Profiles.prefPane", temporaryDataURL])
-
-            // TODO: Get this working on macOS: validUntil unknown, reconnect doesn't trigger navigation in UI
-//            // Schedule reminder for user to renew network access
-//            let validUntil = Date(timeIntervalSinceNow: 30) // Debug date
-//            let organizationId = organization.id
-//            let profileId = profile.id
-//            try await notificationClient.scheduleRenewReminder(validUntil, organizationId, profileId)
-
-            return (firstValidProviderInfo, [], nil, reusableInfo)
-        } catch {
-            throw OrganizationSetupError.unknownError(error, firstValidProviderInfo)
-        }
-#endif
     }
     
+}
+
+extension Bundle {
+    /// The client identifier the servers of the organizations know this app by. That is the bundle identifier, unless the app is distributed with another one.
+    var oauthClientId: String? {
+        infoDictionary?["OAuthClientID"] as? String ?? bundleIdentifier
+    }
 }
 
 extension Connect.Destination.State: Equatable { }
