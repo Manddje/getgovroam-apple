@@ -112,6 +112,35 @@ This builds the `getgovroam` scheme (set `SCHEME=geteduroam` for the other app) 
 
 The LaunchAgent is loaded the next time a user logs in.
 
+### On GitHub
+
+The workflow *Managed Mac package* (`.github/workflows/managed-mac-package.yml`) runs the same script on GitHub:
+
+- when a release is published, the signed and notarized package is attached to that release as `getgovroam-<version>.pkg`;
+- when the workflow is started manually, the package is available as an artifact of the run;
+- on a push the app is only built, without signing, to check that it compiles.
+
+If the tag of the release looks like a version (`v2.5.1` or `2.5.1`), that becomes the version of the app. Otherwise the version from the project is used. The build number is the number of the workflow run.
+
+The workflow needs these secrets in the repository (Settings > Secrets and variables > Actions):
+
+| Secret                         | Contents                                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `DEVELOPER_ID_APPLICATION_P12` | The *Developer ID Application* certificate with private key, exported as .p12, base64 encoded |
+| `DEVELOPER_ID_INSTALLER_P12`   | The *Developer ID Installer* certificate with private key, exported as .p12, base64 encoded  |
+| `DEVELOPER_ID_P12_PASSWORD`    | The password both .p12 files were exported with                                            |
+| `NOTARY_KEY`                   | An App Store Connect API key (.p8) for notarization, base64 encoded                        |
+| `NOTARY_KEY_ID`                | The identifier of that key                                                                 |
+| `NOTARY_ISSUER_ID`             | The issuer identifier of that key                                                          |
+
+A file is base64 encoded for a secret with `base64 -i certificate.p12 | pbcopy`.
+
+Keep in mind:
+
+- In a fork workflows have to be enabled first, on the Actions tab of the repository.
+- For a release the workflow of the commit the release points to is used, so the release has to be made from a branch that contains the workflow.
+- The assets of a release in a public repository can be downloaded by anyone. Start the workflow manually instead if the package shouldn't be public: artifacts of a run can only be downloaded by people who are logged in to GitHub and they expire.
+
 Keep the bundle identifier as it is, or set the `OAuthClientID` key in the Info.plist to the original bundle identifier when changing it: the servers of the organizations only accept the client identifiers they know.
 
 ## What the user sees

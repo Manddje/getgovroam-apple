@@ -12,16 +12,25 @@
 #   NOTARY_PROFILE="notary" \
 #   Scripts/build-managed-mac.sh
 #
-# INSTALLER_SIGN_IDENTITY and NOTARY_PROFILE are optional. Without the first no package is created, without the second it is not notarized.
-# NOTARY_PROFILE is the name of a keychain profile created with `xcrun notarytool store-credentials`.
+# All of these are optional. Without APP_SIGN_IDENTITY the app is only built, to check that it compiles.
+# Without INSTALLER_SIGN_IDENTITY no package is created, without NOTARY_PROFILE it is not notarized.
+# NOTARY_PROFILE is the name of a keychain profile created with `xcrun notarytool store-credentials`,
+# NOTARY_KEYCHAIN the keychain it is stored in if that isn't the default keychain.
+#
+# VERSION and BUILD_NUMBER optionally override the version and build number of the app.
 
 set -eu
 
-: "${APP_SIGN_IDENTITY:?Set APP_SIGN_IDENTITY to your Developer ID Application identity}"
 SCHEME="${SCHEME:-getgovroam}"
 BUILD_DIR="${BUILD_DIR:-build/managed-mac}"
 
 cd "$(dirname "$0")/.."
+
+if [ -n "${VERSION:-}" ]; then
+    set -- "MARKETING_VERSION=$VERSION"
+else
+    set --
+fi
 
 xcodebuild \
     -project geteduroam.xcodeproj \
@@ -31,9 +40,19 @@ xcodebuild \
     -derivedDataPath "$BUILD_DIR/DerivedData" \
     -skipMacroValidation \
     CODE_SIGNING_ALLOWED=NO \
+    ${1+"$@"} \
     build
 
 APP="$BUILD_DIR/DerivedData/Build/Products/Release/$SCHEME.app"
+
+if [ -n "${BUILD_NUMBER:-}" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $BUILD_NUMBER" "$APP/Contents/Info.plist"
+fi
+
+if [ -z "${APP_SIGN_IDENTITY:-}" ]; then
+    echo "Unsigned app: $APP"
+    exit 0
+fi
 
 # Hardened runtime is required for notarization. No entitlements are passed on purpose: that leaves the App Sandbox off.
 codesign --force --deep --options runtime --timestamp --sign "$APP_SIGN_IDENTITY" "$APP"
@@ -102,7 +121,11 @@ PKG="$BUILD_DIR/$SCHEME.pkg"
 productbuild --package "$COMPONENT_PKG" --sign "$INSTALLER_SIGN_IDENTITY" "$PKG"
 
 if [ -n "${NOTARY_PROFILE:-}" ]; then
-    xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" --wait
+    if [ -n "${NOTARY_KEYCHAIN:-}" ]; then
+        xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" --keychain "$NOTARY_KEYCHAIN" --wait
+    else
+        xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" --wait
+    fi
     xcrun stapler staple "$PKG"
 fi
 
