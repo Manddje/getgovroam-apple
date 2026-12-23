@@ -26,7 +26,8 @@ With the `direct` method the app:
 3. imports the certificate and private key into the login keychain of the user;
 4. marks that identity as the one to use for the SSIDs in the configuration (`CWKeychainSetWiFiEAPIdentity`, the same identity preference macOS stores when a user picks a certificate while joining a network);
 5. removes the certificate it imported the previous time, so renewed certificates don't pile up;
-6. schedules the reminder to renew before the certificate expires.
+6. schedules the reminder to renew before the certificate expires;
+7. stores what is needed to renew the certificate automatically, see [Automatic renewal](#automatic-renewal).
 
 Only EAP-TLS with a client certificate is supported this way. For other methods the app reports that a configuration profile is needed.
 
@@ -77,6 +78,21 @@ A Wi-Fi payload for the first option looks like this. The `PayloadCertificateAnc
 
 In Intune this is deployed as a custom configuration profile.
 
+## Automatic renewal
+
+The certificate is renewed in the background, without the user having to log in again, the way the Windows app does with a scheduled task.
+
+- When the network is configured and the organization hands out a refresh token, the app stores that token in the login keychain of the user.
+- The installation package contains a LaunchAgent that starts the app with the `--renew` argument for each user at login and daily after that. Started that way the app doesn't show itself.
+- The app then checks if the certificate is in the last third of its validity (at most 30 days and at least 1 day before it expires). If so it requests a new certificate with the refresh token and replaces the old one.
+- If the server no longer accepts the refresh token, the app stops trying. The user then gets the regular reminder to renew and logs in again.
+
+How long a refresh token stays valid is decided by the server of the organization. If that is shorter than the validity of the certificate, automatic renewal can't work and the reminder remains the way to renew.
+
+Automatic renewal can be turned off by setting the `AutomaticRenewal` key to `false` in the preferences of the app. No refresh token is stored then.
+
+On macOS 13 and later the LaunchAgent shows up as a background item the user can turn off under Login Items in System Settings. A *Managed Login Items* payload from MDM for the label of the LaunchAgent (the bundle identifier followed by `.renew`) prevents that.
+
 ## Building
 
 The build for managed Macs is the regular app, signed with a Developer ID and without the App Sandbox. It is distributed outside the Mac App Store, so it needs:
@@ -92,7 +108,9 @@ NOTARY_PROFILE="notary" \
 Scripts/build-managed-mac.sh
 ```
 
-This builds the `getgovroam` scheme (set `SCHEME=geteduroam` for the other app) and leaves a signed and notarized package in `build/managed-mac`. That package can be uploaded to the MDM solution.
+This builds the `getgovroam` scheme (set `SCHEME=geteduroam` for the other app) and leaves a signed and notarized package in `build/managed-mac`. That package installs the app in `/Applications` and the LaunchAgent for [automatic renewal](#automatic-renewal) in `/Library/LaunchAgents`, and can be uploaded to the MDM solution.
+
+The LaunchAgent is loaded the next time a user logs in.
 
 Keep the bundle identifier as it is, or set the `OAuthClientID` key in the Info.plist to the original bundle identifier when changing it: the servers of the organizations only accept the client identifiers they know.
 
@@ -110,10 +128,13 @@ These points come from Apple's documentation and the source of the 802.1X client
 - that a Mac with the Wi-Fi profile above (without client certificate) uses the identity the app stored for the SSID, or else lets the user choose it once;
 - which prompts the user gets the first time the private key is used, and that a standard user can answer them;
 - that the server certificate prompt for a standard user, when no Wi-Fi profile is deployed, only needs the password of the user;
-- that the previous certificate is removed from the keychain after renewing.
+- that the previous certificate is removed from the keychain after renewing;
+- that the server hands out a refresh token, and how long it stays valid;
+- that the app renews when started with `--renew` (run `/Applications/getgovroam.app/Contents/MacOS/getgovroam --renew` in Terminal and follow the log of the `renewal` category in Console);
+- whether macOS asks again to allow access to the private key after each renewal: every renewed certificate comes with a new private key.
 
 ## Limitations
 
-- Renewing is not automatic: before the certificate expires the app shows a reminder and the user logs in again. The reminder needs notifications to be allowed for the app.
+- Automatic renewal depends on the refresh token of the organization. When it can't be used, the app shows a reminder before the certificate expires and the user logs in again. The reminder needs notifications to be allowed for the app.
 - The app shows "Connected" only when macOS lets it read the name of the current network, which from macOS 14 requires access to Location Services. Without it the app shows that the certificate is installed.
 - Hotspot 2.0 (Passpoint) can't be configured without a profile.

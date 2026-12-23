@@ -257,6 +257,7 @@ public struct Connect: Sendable {
     
     public struct ReusableInfo: Equatable, Sendable {
         var accessToken: String?
+        var refreshToken: String?
         var letsWiFiVersion: LetsWiFiVersion?
         var eapConfigData: Data?
     }
@@ -965,7 +966,7 @@ public struct Connect: Sendable {
                 let configuration = OIDServiceConfiguration(authorizationEndpoint: authorizationEndpoint, tokenEndpoint: tokenEndpoint)
                 
                 // Build authentication request
-                guard let clientId = Bundle.main.infoDictionary?["OAuthClientID"] as? String ?? Bundle.main.bundleIdentifier, let redirectURLString = Bundle.main.infoDictionary?["OAuthRedirectURL"] as? String, let redirectURL = URL(string: redirectURLString) else {
+                guard let clientId = Bundle.main.oauthClientId, let redirectURLString = Bundle.main.infoDictionary?["OAuthRedirectURL"] as? String, let redirectURL = URL(string: redirectURLString) else {
                     throw OrganizationSetupError.missingOAuthInfo
                 }
                 let scope = "eap-metadata"
@@ -976,9 +977,10 @@ public struct Connect: Sendable {
                 
                 let request = OIDAuthorizationRequest(configuration: configuration, clientId: clientId, clientSecret: nil, scope: scope, redirectURL: redirectURL, responseType: OIDResponseTypeCode, state: state, nonce: nonce, codeVerifier: codeVerifier, codeChallenge: codeChallange, codeChallengeMethod: OIDOAuthorizationRequestCodeChallengeMethodS256, additionalParameters: nil)
                 
-                (accessToken, _) = try await authClient
-                    .startAuth(request: request)
-                    .tokens()
+                let authState = try await authClient.startAuth(request: request)
+                // Kept to be able to renew the network access later on without the user having to log in again
+                reusableInfo.refreshToken = authState.refreshToken
+                (accessToken, _) = try await authState.tokens()
                 reusableInfo.accessToken = accessToken
                 
                 eapConfigURL = letsWiFi.content.eapConfigEndpoint
@@ -1121,6 +1123,21 @@ public struct Connect: Sendable {
                     try await notificationClient.scheduleRenewReminder(validUntil: validUntil, organizationId: organizationId, organizationURLString: organizationURLString, profileId: profileId)
 #endif
                 }
+#if os(macOS)
+                // Remember how to renew, or forget how the previous configuration was renewed
+                let tokenInfo = previousReusableInfo ?? reusableInfo
+                AutomaticRenewal.store(
+                    refreshToken: tokenInfo.refreshToken,
+                    tokenEndpoint: tokenInfo.letsWiFiVersion?.tokenEndpoint,
+                    eapConfigEndpoint: tokenInfo.letsWiFiVersion?.eapConfigEndpoint,
+                    clientId: Bundle.main.oauthClientId,
+                    organizationId: organization.id,
+                    organizationURLString: organizationURLString,
+                    profileId: profile.id,
+                    validUntil: validUntil,
+                    now: date()
+                )
+#endif
             } else {
                 validUntil = nil
             }
@@ -1140,6 +1157,13 @@ public struct Connect: Sendable {
         }
     }
     
+}
+
+extension Bundle {
+    /// The client identifier the servers of the organizations know this app by. That is the bundle identifier, unless the app is distributed with another one.
+    var oauthClientId: String? {
+        infoDictionary?["OAuthClientID"] as? String ?? bundleIdentifier
+    }
 }
 
 extension Connect.Destination.State: Equatable { }

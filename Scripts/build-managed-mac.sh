@@ -44,8 +44,62 @@ if [ -z "${INSTALLER_SIGN_IDENTITY:-}" ]; then
     exit 0
 fi
 
+# The package installs the app and a LaunchAgent that lets the app renew the network access in the background.
+# The LaunchAgent starts for each user at login and daily after that, the app itself decides if renewing is needed.
+BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Contents/Info.plist")"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+ROOT="$BUILD_DIR/root"
+LAUNCH_AGENT="$ROOT/Library/LaunchAgents/$BUNDLE_ID.renew.plist"
+
+rm -rf "$ROOT"
+mkdir -p "$ROOT/Applications" "$ROOT/Library/LaunchAgents"
+ditto "$APP" "$ROOT/Applications/$SCHEME.app"
+
+cat > "$LAUNCH_AGENT" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>$BUNDLE_ID.renew</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/$SCHEME.app/Contents/MacOS/$SCHEME</string>
+        <string>--renew</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>10</integer>
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+    <key>ProcessType</key>
+    <string>Background</string>
+</dict>
+</plist>
+PLIST
+chmod 644 "$LAUNCH_AGENT"
+plutil -lint "$LAUNCH_AGENT"
+
+# Always install in /Applications, the LaunchAgent expects the app there
+COMPONENT_PLIST="$BUILD_DIR/component.plist"
+pkgbuild --analyze --root "$ROOT" "$COMPONENT_PLIST"
+/usr/libexec/PlistBuddy -c 'Set :0:BundleIsRelocatable false' "$COMPONENT_PLIST"
+
+COMPONENT_PKG="$BUILD_DIR/$SCHEME-component.pkg"
+pkgbuild \
+    --root "$ROOT" \
+    --component-plist "$COMPONENT_PLIST" \
+    --identifier "$BUNDLE_ID.pkg" \
+    --version "$VERSION" \
+    --install-location / \
+    "$COMPONENT_PKG"
+
 PKG="$BUILD_DIR/$SCHEME.pkg"
-productbuild --component "$APP" /Applications --sign "$INSTALLER_SIGN_IDENTITY" "$PKG"
+productbuild --package "$COMPONENT_PKG" --sign "$INSTALLER_SIGN_IDENTITY" "$PKG"
 
 if [ -n "${NOTARY_PROFILE:-}" ]; then
     xcrun notarytool submit "$PKG" --keychain-profile "$NOTARY_PROFILE" --wait

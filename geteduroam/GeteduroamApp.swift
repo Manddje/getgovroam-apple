@@ -45,6 +45,20 @@ extension Theme {
 #endif
 
 @main
+enum AppLauncher {
+    
+    @MainActor
+    static func main() {
+#if os(macOS)
+        // Started by the LaunchAgent to renew the network access in the background, without showing the app
+        if BackgroundRenewal.isRequested {
+            BackgroundRenewal.runAndExit()
+        }
+#endif
+        GeteduroamApp.main()
+    }
+}
+
 struct GeteduroamApp: App {
     
 #if os(iOS)
