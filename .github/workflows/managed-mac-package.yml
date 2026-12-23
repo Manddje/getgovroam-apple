@@ -61,13 +61,35 @@ jobs:
           exit "$missing"
 
       - name: Prepare Xcode
+        id: xcode
         run: |
           ci_scripts/ci_post_clone.sh
           xcodebuild -version
+          echo "version=$(xcodebuild -version | tr -s ' \n' '-')" >> "$GITHUB_OUTPUT"
+          # Without this nothing restored from the cache is considered up to date
+          defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
+
+      # The dependencies take most of the build time and rarely change. Only used to check that the app compiles:
+      # what gets signed and installed is always built from scratch.
+      - name: Restore build cache
+        id: cache
+        if: env.SIGN != 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.BUILD_DIR }}/DerivedData
+          key: managed-mac-${{ steps.xcode.outputs.version }}-${{ hashFiles('geteduroam.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'geteduroam/GeteduroamPackage/Package.swift') }}
 
       - name: Build app without signing
         if: env.SIGN != 'true'
         run: Scripts/build-managed-mac.sh
+
+      # Also when the build failed: the dependencies were most likely built by then
+      - name: Save build cache
+        if: always() && env.SIGN != 'true' && steps.cache.outputs.cache-primary-key != '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.BUILD_DIR }}/DerivedData
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: Import signing certificates
         if: env.SIGN == 'true'

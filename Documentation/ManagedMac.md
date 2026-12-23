@@ -118,7 +118,7 @@ The workflow *Managed Mac package* (`.github/workflows/managed-mac-package.yml`)
 
 - when a release is published, the signed and notarized package is attached to that release as `getgovroam-<version>.pkg`;
 - when the workflow is started manually, the package is available as an artifact of the run;
-- on a push the app is only built, without signing, to check that it compiles.
+- on a push the app is only built, without signing, to check that it compiles. The built dependencies are cached for these builds, so only the first one after a change of dependencies or Xcode takes long. Packages are always built from scratch.
 
 If the tag of the release looks like a version (`v2.5.1` or `2.5.1`), that becomes the version of the app. Otherwise the version from the project is used. The build number is the number of the workflow run.
 
