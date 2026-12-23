@@ -1,6 +1,7 @@
 import AuthClient
 import Backport
 import ComposableArchitecture
+import EAPConfigurator
 import Models
 import Perception
 import SwiftUI
@@ -15,6 +16,8 @@ public struct ConnectView_Mac: View {
     @Perception.Bindable var store: StoreOf<Connect>
     
     @EnvironmentObject var theme: Theme
+    
+    @Dependency(\.configurationMethod) var configurationMethod
     
     public var body: some View {
         WithPerceptionTracking {
@@ -102,7 +105,28 @@ public struct ConnectView_Mac: View {
 
     @ViewBuilder
     private var footerView: some View {
-        if store.isConfigured {
+        if store.isConfigured, configurationMethod == .direct {
+            HStack(alignment: .top) {
+                Image(systemName: "checkmark.seal.fill")
+                configuredStatusView
+            }
+            .foregroundColor(.black)
+            .padding()
+            .background(Color.accentColor)
+            .cornerRadius(6)
+            HStack {
+                Spacer()
+                Button {
+                    store.send(.reconnectTapped)
+                } label: {
+                    Text("Reconnect", bundle: .module)
+                        .multilineTextAlignment(.center)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.large)
+                Spacer()
+            }
+        } else if store.isConfigured {
             HStack(alignment: .top) {
                 Image(systemName: "doc.badge.gearshape.fill")
                 configuredInstructionsView
@@ -124,6 +148,26 @@ public struct ConnectView_Mac: View {
                 .buttonStyle(.bordered)
                 .controlSize(.large)
                 Spacer()
+            }
+        }
+    }
+
+    /// Shown when the certificate was installed by the app itself, so there is nothing left for the user to do in System Settings
+    @ViewBuilder
+    private var configuredStatusView: some View {
+        VStack(alignment: .leading) {
+            if store.isConfiguredAndConnected {
+                Text("Connected", bundle: .module)
+                    .font(theme.connectButtonFont)
+            } else {
+                Text("Certificate Installed", bundle: .module)
+                    .font(theme.connectButtonFont)
+                Text("Your Mac connects when the network is in range. The first time you may be asked to choose the certificate or to allow access to your keychain.", bundle: .module)
+                    .font(theme.connectedFont)
+            }
+            if let validUntil = store.validUntil {
+                Text("You have access until \(validUntil, format: .dateTime.day().month().year()).", bundle: .module)
+                    .font(theme.connectedFont)
             }
         }
     }

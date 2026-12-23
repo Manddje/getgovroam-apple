@@ -2,6 +2,7 @@ import CacheClient
 import ComposableArchitecture
 import Connect
 import DiscoveryClient
+import EAPConfigurator
 import Foundation
 import Models
 import NotificationClient
@@ -13,6 +14,7 @@ public struct Main: Sendable {
     public init() { }
     
     @Dependency(\.cacheClient) var cacheClient
+    @Dependency(\.configurationMethod) var configurationMethod
     @Dependency(\.discoveryClient) var discoveryClient
     @Dependency(\.notificationClient) var notificationClient
     @Dependency(\.date.now) var now
@@ -310,11 +312,13 @@ public struct Main: Sendable {
                     let connectionType = configuredConnection.type
                     let validUntil = configuredConnection.validUntil
                     let providerInfo = configuredConnection.providerInfo
-#if os(iOS)
-                    state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel, loadingState: .success(.unknown, connectionType, validUntil: validUntil), providerInfo: providerInfo))
-#elseif os(macOS)
-                    state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel))
-#endif
+                    switch configurationMethod {
+                    case .direct:
+                        state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel, loadingState: .success(.unknown, connectionType, validUntil: validUntil), providerInfo: providerInfo))
+                    case .profile:
+                        // The app can't tell if the profile was actually installed
+                        state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel))
+                    }
                     return .none
                 } else {
                     state.destination = .connect(.init(organization: organization, localizedModel: state.localizedModel))
@@ -360,9 +364,9 @@ public struct Main: Sendable {
                 let connectionType = configuredConnection.type
                 let validUntil = configuredConnection.validUntil
                 let providerInfo = configuredConnection.providerInfo
-#if os(iOS)
-                state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel, loadingState: .success(.unknown, connectionType, validUntil: validUntil), providerInfo: providerInfo))
-#endif
+                if configurationMethod == .direct {
+                    state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel, loadingState: .success(.unknown, connectionType, validUntil: validUntil), providerInfo: providerInfo))
+                }
                 
                 state.searchResults = updateSearchResults()
                 return .none
@@ -388,11 +392,12 @@ public struct Main: Sendable {
                 }
                 
                 state.$configuredConnection.withLock { $0  = .init(organizationType: organizationType, profileId: profileId, type: nil, validUntil: validUntil, providerInfo: nil) }
-#if os(iOS)
-                state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel, loadingState: .success(.unknown, nil, validUntil: validUntil), providerInfo: nil))
-#elseif os(macOS)
-                state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel))
-#endif
+                switch configurationMethod {
+                case .direct:
+                    state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel, loadingState: .success(.unknown, nil, validUntil: validUntil), providerInfo: nil))
+                case .profile:
+                    state.destination = .connect(.init(organization: organization, selectedProfileId: profileId, localizedModel: state.localizedModel))
+                }
                 
                 state.searchResults = updateSearchResults()
                 return .none

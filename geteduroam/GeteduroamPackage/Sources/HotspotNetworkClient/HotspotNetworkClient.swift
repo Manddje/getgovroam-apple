@@ -1,3 +1,6 @@
+#if os(macOS)
+import CoreWLAN
+#endif
 import Dependencies
 import Foundation
 import NetworkExtension
@@ -36,6 +39,12 @@ extension HotspotNetworkClient {
                 return nil
             }
             return NetworkInfo(ssid: network.ssid, bssid: network.bssid, signalStrength: network.signalStrength, isSecure: network.isSecure, didAutoJoin: network.didAutoJoin, didJustJoin: network.didJustJoin, isChosenHelper: network.isChosenHelper)
+            #elseif os(macOS)
+            // From macOS 14 the SSID is only available to apps with access to Location Services, without it we can't tell
+            guard let interface = CWWiFiClient.shared().interface(), let ssid = interface.ssid() else {
+                return nil
+            }
+            return NetworkInfo(ssid: ssid, bssid: interface.bssid() ?? "", signalStrength: 0, isSecure: true, didAutoJoin: false, didJustJoin: false, isChosenHelper: false)
             #else
             fatalError("NetworkExtension not available")
             #endif

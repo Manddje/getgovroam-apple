@@ -463,6 +463,17 @@
         }
       }
     },
+    "This network can only be set up with a configuration profile, which is not possible on this Mac. Contact your IT administrator." : {
+      "comment" : "requiresProfile",
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dit netwerk kan alleen met een configuratieprofiel worden ingesteld en dat is op deze Mac niet mogelijk. Neem contact op met je IT-beheerder."
+          }
+        }
+      }
+    },
     "Unable to add certificate %@ to keychain (%d)" : {
       "comment" : "addClientCertificate: SecItemAdd",
       "localizations" : {

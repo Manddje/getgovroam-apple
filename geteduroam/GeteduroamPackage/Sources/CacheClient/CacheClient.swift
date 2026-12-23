@@ -8,7 +8,7 @@ public struct CacheClient: Sendable {
     public var restoreDiscovery: @Sendable () throws -> DiscoveryResponse
     
     static func cacheURLForDiscovery() throws -> URL {
-        guard let directoryURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).last else {
+        guard let directoryURL = FileManager.default.appCachesDirectoryURL else {
             throw CacheClientError.noDocumentsFolder
         }
         let cacheURL = directoryURL.appendingPathComponent("discovery.json")

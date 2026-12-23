@@ -49,6 +49,12 @@ extension EAPClient {
                 ignoreServerCertificateImportFailureEnabled: ignoreServerCertificateImportFailureEnabled,
                 ignoreMissingServerCertificateNameEnabled: ignoreMissingServerCertificateNameEnabled
             )
+#elseif os(macOS)
+            try MacEAPConfigurator().configure(
+                identityProvider: identityProvider,
+                credentials: credentials,
+                dryRun: dryRun
+            )
 #else
             fatalError("EAPConfigurator not available")
 #endif

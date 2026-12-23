@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "A personal certificate for network access will be stored in your keychain on this %@. We do not collect any personal information." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Een persoonlijk certificaat voor netwerktoegang wordt bewaard in je sleutelhanger op deze %@. We verzamelen geen persoonlijke gegevens."
+          }
+        }
+      }
+    },
     "Agree" : {
       "localizations" : {
         "ar" : {
@@ -285,6 +295,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Скасувати"
+          }
+        }
+      }
+    },
+    "Certificate Installed" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificaat geïnstalleerd"
           }
         }
       }
@@ -1539,6 +1559,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Двічі клацніть, щоб переглянути профіль, а потім натисніть кнопку \"Встановити...\", щоб налаштувати мережу на вашому комп'ютері."
+          }
+        }
+      }
+    },
+    "Download and Install Certificate?" : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Certificaat downloaden en installeren?"
           }
         }
       }
@@ -3957,6 +3987,16 @@
         }
       }
     },
+    "You have access until %@." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je hebt toegang tot %@."
+          }
+        }
+      }
+    },
     "You must agree to the terms of use before you can use this network." : {
       "localizations" : {
         "ar" : {
@@ -4226,6 +4266,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Je moet een geldige gebruikersnaam invoeren."
+          }
+        }
+      }
+    },
+    "Your Mac connects when the network is in range. The first time you may be asked to choose the certificate or to allow access to your keychain." : {
+      "localizations" : {
+        "nl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Je Mac maakt verbinding zodra het netwerk binnen bereik is. De eerste keer kan gevraagd worden om het certificaat te kiezen of om toegang tot je sleutelhanger toe te staan."
           }
         }
       }

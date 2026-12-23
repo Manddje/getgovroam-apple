@@ -5,7 +5,7 @@ import Sharing
 
 extension URL {
     static func connection() -> URL? {
-        guard let directoryURL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).last else {
+        guard let directoryURL = FileManager.default.appCachesDirectoryURL else {
             return nil
         }
         let connectionURL = directoryURL.appendingPathComponent("configured_connection.json")

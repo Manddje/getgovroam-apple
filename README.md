@@ -13,6 +13,10 @@ This is the code for version 2.0 and newer.
 | iPhone and iPad | iOS 15.0 or newer   |
 | Mac             | macOS 12.0 or newer |
 
+## Managed Macs
+
+On Macs where users can't install configuration profiles or don't have administrator rights, the app can configure the network without a profile when it is distributed outside the Mac App Store. See [Using the Mac app on managed Macs](Documentation/ManagedMac.md).
+
 ## FAQ
 
 Q: How to update the included discovery fallback files?

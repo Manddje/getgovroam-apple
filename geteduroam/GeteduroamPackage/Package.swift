@@ -70,6 +70,7 @@ let package = Package(
                 "CacheClient",
                 "Connect",
                 "DiscoveryClient",
+                "EAPConfigurator",
                 "PrivacyPolicy",
                 .product(name: "ComposableArchitecture", package: "swift-composable-architecture"),
                 .product(name: "Dependencies", package: "swift-dependencies")
